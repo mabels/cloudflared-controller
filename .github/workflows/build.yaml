@@ -28,7 +28,10 @@ jobs:
           fetch-depth: 0
 
       - name: Get Latest Cloudflared Version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -o pipefail
           node .github/workflows/query_versions.js cloudflare/cloudflared | tee -a $GITHUB_ENV
 
       - name: 'Get LAST_RELEASE'
