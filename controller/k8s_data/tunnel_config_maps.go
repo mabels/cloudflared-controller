@@ -171,19 +171,27 @@ func (tcm *tunnelConfigMaps) RemoveConfigMap(cfc types.CFController, kind string
 
 // removeKey drops key from every tunnel configmap except the one named exceptFQDN.
 func (tcm *tunnelConfigMaps) removeKey(cfc types.CFController, key string, exceptFQDN string) {
-	for _, cached := range tcm.Get() {
-		if _, found := cached.Data[key]; !found {
-			continue
-		}
-		if cached.Namespace+"/"+cached.Name == exceptFQDN {
+	ns := cfc.Cfg().CloudFlare.TunnelConfigMapNamespace
+	list, err := cfc.Rest().K8s().CoreV1().ConfigMaps(ns).List(cfc.Context(), metav1.ListOptions{
+		LabelSelector: cfc.Cfg().ConfigMapLabelSelector,
+	})
+	if err != nil {
+		cfc.Log().Error().Err(err).Str("key", key).Msg("Error listing configmaps")
+		return
+	}
+	// the informer cache can lag behind writes, so act on the API list and
+	// re-read each configmap instead of trusting cached data
+	for i := range list.Items {
+		cm := &list.Items[i]
+		if cm.Namespace+"/"+cm.Name == exceptFQDN {
 			continue
 		}
 		err := func() error {
-			unlock := lockConfigMap(cached.Namespace, cached.Name)
+			unlock := lockConfigMap(cm.Namespace, cm.Name)
 			defer unlock()
-			client := cfc.Rest().K8s().CoreV1().ConfigMaps(cached.Namespace)
+			client := cfc.Rest().K8s().CoreV1().ConfigMaps(cm.Namespace)
 			return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-				toUpdate, err := client.Get(cfc.Context(), cached.Name, metav1.GetOptions{})
+				toUpdate, err := client.Get(cfc.Context(), cm.Name, metav1.GetOptions{})
 				if err != nil {
 					return err
 				}
@@ -196,9 +204,9 @@ func (tcm *tunnelConfigMaps) removeKey(cfc types.CFController, key string, excep
 			})
 		}()
 		if err != nil {
-			cfc.Log().Error().Err(err).Str("key", key).Str("configMap", cached.Name).Msg("Error removing from config")
+			cfc.Log().Error().Err(err).Str("key", key).Str("configMap", cm.Name).Msg("Error removing from config")
 			continue
 		}
-		cfc.Log().Info().Str("key", key).Str("configMap", cached.Name).Msg("Removed from config")
+		cfc.Log().Info().Str("key", key).Str("configMap", cm.Name).Msg("Removed from config")
 	}
 }
